@@ -1,0 +1,59 @@
+-- Server: ServerScriptService/PrivateServerManager.lua
+local TeleportService = game:GetService("TeleportService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Players = game:GetService("Players")
+
+local placeId = game.PlaceId -- o pon aquí otro PlaceId si corresponde
+
+-- Crear RemoteEvents si no existen
+local requestEvent = ReplicatedStorage:FindFirstChild("RequestPrivateServer")
+local responseEvent = ReplicatedStorage:FindFirstChild("PrivateServerResponse")
+if not requestEvent then
+    requestEvent = Instance.new("RemoteEvent")
+    requestEvent.Name = "RequestPrivateServer"
+    requestEvent.Parent = ReplicatedStorage
+end
+if not responseEvent then
+    responseEvent = Instance.new("RemoteEvent")
+    responseEvent.Name = "PrivateServerResponse"
+    responseEvent.Parent = ReplicatedStorage
+end
+
+-- Opcional: controlar colas para agrupar jugadores (aquí simple: teleporta solo al solicitante)
+requestEvent.OnServerEvent:Connect(function(player, invitedPlayers) -- invitedPlayers opcional: tabla de UserIds o jugadores
+    -- reservar servidor privado
+    local success, reservedServer = pcall(function()
+        return TeleportService:ReserveServer(placeId)
+    end)
+    if not success or not reservedServer then
+        warn("No se pudo reservar el servidor privado:", reservedServer)
+        responseEvent:FireClient(player, false, "No se pudo crear servidor privado.")
+        return
+    end
+
+    -- TeleportToPrivateServer espera placeId, accessCode, and players array (User instances)
+    local playersToTeleport = {player}
+    -- si el cliente envió invitedPlayers como lista de UserIds, podrías intentar convertir a objetos Player
+    if type(invitedPlayers) == "table" then
+        for _, id in ipairs(invitedPlayers) do
+            local p = Players:GetPlayerByUserId(id)
+            if p and p ~= player then
+                table.insert(playersToTeleport, p)
+            end
+        end
+    end
+
+    local ok, err = pcall(function()
+        TeleportService:TeleportToPrivateServer(placeId, reservedServer, playersToTeleport)
+    end)
+    if not ok then
+        warn("Error al teletransportar:", err)
+        responseEvent:FireClient(player, false, "Error al teletransportar: "..tostring(err))
+        return
+    end
+
+    -- Construir un joinUrl para mostrar (formato común)
+    local joinUrl = "https://www.roblox.com/games/" .. tostring(placeId) .. "?privateServerId=" .. tostring(reservedServer)
+    -- Enviar confirmación al cliente (aunque ya se teletransportó, sirve si quieres mostrar el link antes)
+    responseEvent:FireClient(player, true, joinUrl)
+end)
